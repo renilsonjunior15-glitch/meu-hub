@@ -285,6 +285,47 @@ const ib12a = precoEm(ibov.serie, addDias(dataRef, -365)), ibUlt = ibov.serie[ib
 let of = null;
 try { of = await openFinance(); } catch (e) { avisos.push('Open Finance: ' + e.message); }
 
+// ---------- proventos ----------
+// Cada data-com (histórico de dividendos do Yahoo, data "ex") × quantidade que você tinha antes dela.
+// O banco credita como "Valor recebido de Investimentos" sem dizer o ativo: casamos pelo valor e pela data.
+const qtdAntes = (p, d) => p.lotes.filter((l) => l.data < d).reduce((s, l) => s + l.qtd, 0);
+const provs = [];
+for (const p of Object.values(pos)) {
+  const h = hist[p.ativo]; if (!h) continue;
+  for (const [d, a] of h.divs) {
+    if (d <= p.primeira) continue;
+    const q = qtdAntes(p, d); if (q <= 0.000001) continue;
+    provs.push({ ativo: p.ativo, tipo: p.tipo, data_com: d, valor_cota: r4(a), qtd: q, bruto: r2(a * q), valor: r2(a * q), pago_em: null, status: 'estimado' });
+  }
+}
+provs.sort((a, b) => (a.data_com < b.data_com ? -1 : 1));
+const creditos = of ? of.transacoes.filter((t) => t.valor > 0 && t.valor < 200 && !t.cartao && /recebido de investimento|provento|dividend|rendimento|jcp|juros s\/? ?capital/i.test(t.descricao || ''))
+  .map((t) => ({ data: t.data, valor: t.valor, usado: false })).sort((a, b) => (a.data < b.data ? -1 : 1)) : [];
+const inicioOF = creditos.length ? of.transacoes.reduce((m, t) => (t.data < m ? t.data : m), HOJE) : null;
+for (const p of provs) {
+  // valor cheio (dividendos/FII) ou 85% (JCP, com 15% de IR na fonte)
+  const alvo = [p.bruto, r2(p.bruto * 0.85)];
+  const c = creditos.find((c) => !c.usado && c.data >= p.data_com && c.data <= addDias(p.data_com, 75) && alvo.some((v) => Math.abs(c.valor - v) <= Math.max(0.02, v * 0.03)));
+  if (c) { c.usado = true; p.pago_em = c.data; p.valor = r2(c.valor); p.status = 'recebido'; }
+  else if (p.data_com >= addDias(HOJE, -45)) p.status = 'a_receber';
+  else if (inicioOF && p.data_com >= inicioOF) p.status = 'nao_encontrado';
+}
+const porAtivo = {};
+provs.forEach((p) => { if (p.status !== 'a_receber') porAtivo[p.ativo] = (porAtivo[p.ativo] || 0) + p.valor; });
+for (const a of ativos) {
+  const v = porAtivo[a.ativo] || 0;
+  a.proventos_estimados = r2(v);
+  a.resultado_com_proventos_pct = a.valor != null ? r2(((a.valor + v) / a.investido - 1) * 100) : null;
+}
+const proventos = {
+  lista: provs.slice().reverse(),
+  total: r2(provs.filter((p) => p.status !== 'a_receber').reduce((s, p) => s + p.valor, 0)),
+  confirmado: r2(provs.filter((p) => p.status === 'recebido').reduce((s, p) => s + p.valor, 0)),
+  a_receber: r2(provs.filter((p) => p.status === 'a_receber').reduce((s, p) => s + p.valor, 0)),
+  // créditos de investimento que não bateram com nenhum provento (rendimentos de caixinha/RDB, centavos etc.)
+  outros_creditos: creditos.filter((c) => !c.usado).map((c) => ({ data: c.data, valor: r2(c.valor) }))
+};
+
 const dados = {
   gerado_em: new Date().toISOString(),
   data_referencia: dataRef,
@@ -301,6 +342,7 @@ const dados = {
     variacao_dia: r2(ativos.reduce((s, a) => s + (a.var_dia_pct != null && a.valor != null ? a.valor - a.valor / (1 + a.var_dia_pct / 100) : 0), 0)),
     ativos, renda_fixa: rendaFixa, serie
   },
+  proventos,
   openfinance: of,
   avisos
 };
