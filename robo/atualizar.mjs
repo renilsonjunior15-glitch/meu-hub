@@ -323,7 +323,7 @@ const proventos = {
   confirmado: r2(provs.filter((p) => p.status === 'recebido').reduce((s, p) => s + p.valor, 0)),
   a_receber: r2(provs.filter((p) => p.status === 'a_receber').reduce((s, p) => s + p.valor, 0)),
   // créditos de investimento que não bateram com nenhum provento (rendimentos de caixinha/RDB, centavos etc.)
-  outros_creditos: creditos.filter((c) => !c.usado).map((c) => ({ data: c.data, valor: r2(c.valor) }))
+  outros_creditos: creditos.filter((c) => !c.usado && c.valor < 50).map((c) => ({ data: c.data, valor: r2(c.valor) }))
 };
 
 const dados = {
