@@ -193,6 +193,62 @@ async function openFinance() {
 const cartBin = await readFile('apps/carteira.bin');
 const salt = cartBin.subarray(0, 16);
 const cart = JSON.parse(await decrypt(cartBin));
+
+let of = null;
+try { of = await openFinance(); } catch (e) { avisos.push('Open Finance: ' + e.message); }
+
+// ---------- compras e vendas detectadas pelo banco ----------
+// Compara a quantidade de cada ação/FII que o banco informa com a soma dos lotes da carteira.
+// A diferença vira um lote novo; o preço sai do débito "Compra de Renda Variável" (ou crédito "Venda") do extrato.
+const novosLotes = [];
+(function sincronizarComBanco() {
+  if (!of || !of.investimentos || !of.bancos.length || !of.bancos.every((b) => b.status === 'UPDATED')) return;
+  const acoes = of.investimentos.filter((v) => v.tipo === 'EQUITY' && v.qtd != null);
+  if (!acoes.length) return; // banco não mandou as posições hoje: não mexe em nada
+  const TIPO = { REAL_ESTATE_FUND: 'FII', STOCK: 'Ação', ETF: 'ETF', BDR: 'BDR' };
+  const noBanco = {};
+  for (const v of acoes) {
+    const t = String(v.codigo || v.nome || '').trim().toUpperCase();
+    if (!/^[A-Z]{4}\d{1,2}[A-Z]?$/.test(t)) continue;
+    const x = noBanco[t] || (noBanco[t] = { qtd: 0, valor: 0, subtipo: v.subtipo });
+    x.qtd += Number(v.qtd) || 0; x.valor += Number(v.valor) || 0;
+  }
+  const naCart = {}, tipoCart = {};
+  for (const l of cart.lotes) { naCart[l.ativo] = (naCart[l.ativo] || 0) + l.qtd; tipoCart[l.ativo] = l.tipo; }
+  const ultima = cart.lotes.reduce((m, l) => (l.data > m ? l.data : m), '0000-00-00');
+  const usados = new Set(cart.lotes.map((l) => l.origem_id).filter(Boolean));
+  const movs = of.transacoes.filter((t) => !t.cartao && /(compra|venda) de renda vari/i.test(t.descricao || '') && t.data > ultima)
+    .map((t) => ({ data: t.data, valor: Math.abs(t.valor), venda: /venda/i.test(t.descricao), id: t.data + '|' + t.valor }))
+    .filter((m) => !usados.has(m.id));
+  const difs = [];
+  for (const t of new Set([...Object.keys(noBanco), ...Object.keys(naCart)])) {
+    const b = noBanco[t], q = (b ? b.qtd : 0) - (naCart[t] || 0);
+    if (Math.abs(q) < 0.000001) continue;
+    if (!b) { avisos.push(`${t} está na carteira mas o banco não mostra mais. Se vendeu, me avise; não mexi.`); continue; }
+    difs.push({ ativo: t, qtd: r4(q), preco_banco: b.qtd ? b.valor / b.qtd : null, subtipo: b.subtipo });
+  }
+  for (const d of difs) {
+    const cands = movs.filter((m) => !m.usado && m.venda === d.qtd < 0);
+    let m = null;
+    if (difs.length === 1 && cands.length === 1) m = cands[0];
+    else if (d.preco_banco) m = cands.filter((c) => Math.abs(c.valor / Math.abs(d.qtd) / d.preco_banco - 1) < 0.12)
+      .sort((a, b) => Math.abs(a.valor / Math.abs(d.qtd) - d.preco_banco) - Math.abs(b.valor / Math.abs(d.qtd) - d.preco_banco))[0] || null;
+    if (m) m.usado = true;
+    const lote = {
+      ativo: d.ativo, tipo: tipoCart[d.ativo] || TIPO[d.subtipo] || 'Ação', data: m ? m.data : HOJE, qtd: d.qtd,
+      preco: r4(m ? m.valor / Math.abs(d.qtd) : d.preco_banco), auto: 'Open Finance', origem_id: m ? m.id : null
+    };
+    if (!lote.preco) { avisos.push(`${d.ativo}: o banco mostra ${d.qtd > 0 ? '+' : ''}${d.qtd} cotas, mas sem preço para lançar.`); continue; }
+    if (!m) avisos.push(`${d.ativo}: ${d.qtd > 0 ? 'compra' : 'venda'} de ${Math.abs(d.qtd)} cota(s) lançada com o preço de hoje (não achei o valor no extrato). Se o preço foi outro, me avise.`);
+    novosLotes.push(lote);
+  }
+  if (novosLotes.length) cart.lotes.push(...novosLotes);
+})();
+if (novosLotes.length) {
+  await writeFile('apps/carteira.bin', await encrypt(JSON.stringify(cart, null, 1), salt));
+  console.log('Carteira atualizada pelo banco: ' + novosLotes.map((l) => `${l.qtd} ${l.ativo} a ${l.preco} em ${l.data}`).join('; '));
+}
+
 const lotes = [...cart.lotes].sort((a, b) => (a.data < b.data ? -1 : 1));
 const rf = cart.renda_fixa || [];
 const inicio = [...lotes.map((l) => l.data), ...rf.map((r) => r.data)].sort()[0];
@@ -282,9 +338,6 @@ const pct = (v) => r2((v / tot.investido - 1) * 100);
 const cdi12 = r2((cdiFator(cdi, addDias(HOJE, -365), HOJE) - 1) * 100);
 const ib12a = precoEm(ibov.serie, addDias(dataRef, -365)), ibUlt = ibov.serie[ibov.serie.length - 1][1];
 
-let of = null;
-try { of = await openFinance(); } catch (e) { avisos.push('Open Finance: ' + e.message); }
-
 // ---------- proventos ----------
 // Cada data-com (histórico de dividendos do Yahoo, data "ex") × quantidade que você tinha antes dela.
 // O banco credita como "Valor recebido de Investimentos" sem dizer o ativo: casamos pelo valor e pela data.
@@ -340,7 +393,10 @@ const dados = {
     cdi_pct: pct(tot.cdi), ibov_pct: pct(tot.ibov), ipca_pct: pct(tot.ipca),
     cdi_valor: tot.cdi, ibov_valor: tot.ibov, ipca_valor: tot.ipca,
     variacao_dia: r2(ativos.reduce((s, a) => s + (a.var_dia_pct != null && a.valor != null ? a.valor - a.valor / (1 + a.var_dia_pct / 100) : 0), 0)),
-    ativos, renda_fixa: rendaFixa, serie
+    ativos, renda_fixa: rendaFixa, serie,
+    // compras/vendas que o robô lançou sozinho a partir do banco (as mais recentes)
+    lotes_auto: cart.lotes.filter((l) => l.auto).sort((a, b) => (a.data < b.data ? 1 : -1)).slice(0, 10)
+      .map((l) => ({ ativo: l.ativo, data: l.data, qtd: l.qtd, preco: l.preco, estimado: !l.origem_id }))
   },
   proventos,
   openfinance: of,
