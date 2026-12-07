@@ -243,6 +243,9 @@ const novosLotes = [];
     novosLotes.push(lote);
   }
   if (novosLotes.length) cart.lotes.push(...novosLotes);
+  // compra no extrato que, depois da liquidação (D+2), ainda não apareceu nas posições do banco
+  for (const m of movs) if (!m.usado && m.data <= addDias(HOJE, -4))
+    avisos.push(`${m.venda ? 'Venda' : 'Compra'} de renda variável de ${m.valor.toFixed(2).replace('.', ',')} em ${m.data.slice(8, 10)}/${m.data.slice(5, 7)} ainda não aparece nas posições que o banco envia. Lanço sozinho quando aparecer; se quiser antes, me diga o ativo e a quantidade.`);
 })();
 if (novosLotes.length) {
   await writeFile('apps/carteira.bin', await encrypt(JSON.stringify(cart, null, 1), salt));
