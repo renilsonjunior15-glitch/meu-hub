@@ -12,8 +12,9 @@ self.addEventListener('install', e => {
   ))).then(() => self.skipWaiting()));
 });
 
+// Apaga só as versões antigas do próprio hub: outros apps (catálogo, finanças) guardam arquivos no mesmo endereço.
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== FONTS).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('meu-hub-') && k !== CACHE && k !== FONTS).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', e => {
