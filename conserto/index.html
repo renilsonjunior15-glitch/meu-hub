@@ -1,0 +1,16 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Consertando o catálogo</title>
+<style>body{font:18px system-ui;padding:40px;color:#1b1f5e}</style></head><body>
+<h2>Consertando o Catálogo Baianão…</h2><p id="s">Aguarde.</p>
+<script>
+const s = t => document.getElementById('s').textContent = t;
+const limite = (p, ms) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(r, ms))]);
+(async () => {
+  const log = [];
+  const regs = (await limite(navigator.serviceWorker.getRegistrations(), 5000)) || [];
+  for (const r of regs) if (r.scope.includes('/catalogo-baianao/')) { log.push('removido ' + r.scope + ' ' + ((r.active||{}).scriptURL||'')); await limite(r.unregister(), 5000); }
+  const ks = (await limite(caches.keys(), 3000)) || [];
+  for (const k of ks) if (k.startsWith('catalogo-v')) { await limite(caches.delete(k), 3000); log.push('apagado ' + k); }
+  document.title = 'FEITO: ' + (log.length ? log.join(' | ') : 'nada a remover');
+  s('Pronto! Feche a janela do catálogo e abra de novo pelo ícone.');
+})();
+</script></body></html>
