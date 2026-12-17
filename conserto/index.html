@@ -3,14 +3,24 @@
 <h2>Consertando o Catálogo Baianão…</h2><p id="s">Aguarde.</p>
 <script>
 const s = t => document.getElementById('s').textContent = t;
-const limite = (p, ms) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(r, ms))]);
+const espera = ms => new Promise(r => setTimeout(r, ms));
+const limite = (p, ms, nome) => Promise.race([Promise.resolve(p).catch(e => 'ERRO ' + nome + ': ' + e), espera(ms).then(() => 'TRAVOU ' + nome)]);
 (async () => {
   const log = [];
-  const regs = (await limite(navigator.serviceWorker.getRegistrations(), 5000)) || [];
-  for (const r of regs) if (r.scope.includes('/catalogo-baianao/')) { log.push('removido ' + r.scope + ' ' + ((r.active||{}).scriptURL||'')); await limite(r.unregister(), 5000); }
-  const ks = (await limite(caches.keys(), 3000)) || [];
-  for (const k of ks) if (k.startsWith('catalogo-v')) { await limite(caches.delete(k), 3000); log.push('apagado ' + k); }
-  document.title = 'FEITO: ' + (log.length ? log.join(' | ') : 'nada a remover');
-  s('Pronto! Feche a janela do catálogo e abra de novo pelo ícone.');
+  let t = Date.now();
+  const k = await limite(caches.keys(), 4000, 'keys'); log.push('keys ' + (Date.now() - t) + 'ms ' + (Array.isArray(k) ? k.join(',') : k));
+  const regs = await limite(navigator.serviceWorker.getRegistrations(), 4000, 'regs');
+  log.push('regs ' + (Array.isArray(regs) ? regs.map(r => r.scope.split('/')[3] + ':' + (r.active ? 'A' : '') + (r.waiting ? 'W' : '') + (r.installing ? 'I' : '')).join(',') : regs));
+  t = Date.now();
+  const r = await limite(navigator.serviceWorker.register('/catalogo-baianao/sw.js', { scope: '/catalogo-baianao/' }), 10000, 'register');
+  log.push('register ' + (Date.now() - t) + 'ms ' + (r && r.scope ? 'ok' : r));
+  if (r && r.scope) {
+    for (let i = 0; i < 30 && !r.active; i++) await espera(500);
+    const w = r.active || r.waiting || r.installing;
+    log.push('estado ' + (r.active ? 'ativo' : w ? w.state : 'nenhum'));
+  }
+  const k2 = await limite(caches.keys(), 4000, 'keys2'); log.push('keys2 ' + (Array.isArray(k2) ? k2.join(',') : k2));
+  document.title = 'RES: ' + log.join(' | ');
+  s(log.join('\n'));
 })();
 </script></body></html>
